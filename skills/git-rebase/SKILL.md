@@ -13,7 +13,7 @@ Replay local commits onto a target ref (e.g. `origin/main`, `upstream/main`) usi
 - **Understand, don't just merge.** Textual conflict markers are the symptom; the semantic overlap is the cause. Resolve by intent.
 - **Never continue on broken code.** After each conflict resolution, verify the project builds/tests before `git rebase --continue`.
 - **Don't create churn.** Don't run formatters/linters across the repo as a default rebase step; they enlarge the diff. Run them only if the user asks or you need them to diagnose a failure.
-- **Be non-destructive.** Keep a backup ref, never push unless asked, never force-push without explicit consent.
+- **Be non-destructive.** Create a temporary backup branch before rebasing (and clean it up only after verification passes), never push unless asked, never force-push without explicit consent.
 
 ## Choosing base and target
 
@@ -38,7 +38,7 @@ git log --oneline -20
 1. **Back up and fetch**
 
 ```bash
-git branch backup/<base>-$(date +%Y%m%d-%H%M%S)   # safety net
+git branch backup/<base>-$(date +%Y%m%d-%H%M%S)   # temporary safety net
 git fetch <remote>                                 # if target is a remote ref
 ```
 
@@ -58,7 +58,7 @@ If the base has merge commits you want to keep, add `--rebase-merges`. If the us
 git rebase --continue
 ```
 
-4. **Repeat** until the rebase completes, then run the completion checks.
+4. **Repeat** until the rebase completes, then run the completion checks and clean up the temporary backup branch.
 
 ## Resolving conflicts
 
@@ -202,6 +202,16 @@ git log --oneline <target>..<base>              # the replayed commits
 
 Run the project's build/test check one last time on the final tip.
 
+### Clean up temporary branches
+
+Once all completion checks (including `git range-diff`, if used) and the final build/test check pass, delete the temporary backup branch (and any other temporary branches created for the rebase) unless the user asked to keep it:
+
+```bash
+git branch -D backup/<name>
+```
+
+Do **not** delete the backup branch if any check fails, if the rebase is unresolved, or if the user asked to keep it. Even after deletion, the pre-rebase tip remains recoverable via `git reflog`.
+
 Report every recorded conflict in this concise format:
 
 ```text
@@ -211,12 +221,12 @@ Why it conflicted: <semantic overlap>
 Resolution: <upstream behavior retained and local behavior reapplied>
 ```
 
-State explicitly when no conflicts occurred. Also report the final base-branch tip, whether the worktree is clean, and the name of the backup branch. **Do not push unless the user explicitly asks.** If they do ask to push a rebased branch that was already published, use `git push --force-with-lease`, never plain `--force`.
+State explicitly when no conflicts occurred. Also report the final base-branch tip, whether the worktree is clean, and confirm the temporary backup branch was cleaned up (or name it if kept). **Do not push unless the user explicitly asks.** If they do ask to push a rebased branch that was already published, use `git push --force-with-lease`, never plain `--force`.
 
 ## Troubleshooting
 
-- **Wrong turn mid-rebase**: `git rebase --abort` returns to the pre-rebase state.
-- **Finished rebase but it's wrong**: `git reset --hard backup/<name>` (or find the old tip in `git reflog`).
+- **Wrong turn mid-rebase**: `git rebase --abort` returns to the pre-rebase state (then delete `backup/<name>` with `git branch -D backup/<name>` once back on the original tip).
+- **Finished rebase but it's wrong**: `git reset --hard backup/<name>` if the backup branch is still present, or find the pre-rebase tip in `git reflog` and `git reset --hard <old-sha>`.
 - **`--continue` says unresolved conflicts**: `git status` / `git diff --name-only --diff-filter=U`; stage every resolved file.
 - **`--continue` says nothing to commit**: your change is already upstream; `git rebase --skip`.
 - **Same conflict repeating on every commit**: consider `git config rerere.enabled true` so git reuses recorded resolutions, or squash the local stack first (`git rebase -i`) to resolve once.
